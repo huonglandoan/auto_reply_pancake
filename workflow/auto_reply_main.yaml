@@ -1,0 +1,319 @@
+# Workflow: Auto Reply Main — SKILL-01
+# 
+# Trigger: Pancake webhook gửi tin nhắn mới
+# Steps:
+#   1. Validate & parse payload
+#   2. Classify intent
+#   3. Read reply templates (cached)
+#   4. Match template
+#   5. Customize variables
+#   6. Check auto_reply flag → send or transfer
+#   7. Write log
+
+name: auto_reply_main
+description: "Tiếp nhận tin nhắn từ Pancake, phân loại, trả lời tự động hoặc chuyển Sale"
+version: 1.0.0
+
+# === TRIGGER ===
+trigger:
+  webhook:
+    path: /webhook/pancake
+    method: POST
+    auth:
+      type: header_secret
+      header_name: X-Pancake-Signature
+      secret_env: PANCAKE_WEBHOOK_SECRET
+    # Chỉ chấp nhận event = new_message
+    condition: |
+      event == "new_message"
+
+# === INPUT ===
+input:
+  schema:
+    type: object
+    required: [event, conversation_id, channel, message]
+    properties:
+      event:
+        type: string
+        enum: [new_message]
+      conversation_id:
+        type: string
+        description: "ID hội thoại duy nhất từ Pancake"
+      channel:
+        type: string
+        enum: [shopee, tiktok, zalo, facebook]
+      customer:
+        type: object
+        properties:
+          id: { type: string }
+          name: { type: string }
+          phone: { type: string }
+      message:
+        type: object
+        required: [text]
+        properties:
+          text: { type: string }
+          timestamp: { type: string }
+          message_id: { type: string }
+          has_media: { type: boolean }
+          media_type: { type: string }
+      product:
+        type: object
+        properties:
+          name: { type: string }
+          SKU: { type: string }
+          price: { type: number }
+          size: { type: string }
+          stock: { type: number }
+
+# === WORKFLOW STEPS ===
+steps:
+  - id: validate_and_parse
+    name: "Validate & Parse Payload"
+    tool: json.parse
+    input:
+      payload: ${trigger.payload}
+    output: message_data
+    on_error:
+      action: reject
+      status_code: 400
+      response: { error: "INVALID_PAYLOAD", message: "Missing required fields" }
+
+  - id: check_media
+    name: "Check if message has media"
+    tool: logic.check
+    input:
+      condition: |
+        message_data.message.has_media == true
+    output: has_media
+    branch:
+      true: transfer_to_sale       # Media → chuyển Sale luôn
+      false: classify_intent
+
+  - id: classify_intent
+    name: "Classify Customer Intent"
+    sub_workflow: sub_intent_classify
+    input:
+      message_text: ${message_data.message.text}
+      product_data: ${message_data.product}
+    output: intent_result
+    on_error:
+      # Fallback: gán intent = other
+      action: continue
+      output:
+        intent: other
+        confidence: 0.0
+        matched_keywords: []
+
+  - id: check_sensitive_intent
+    name: "Check sensitive intent"
+    tool: logic.check
+    input:
+      condition: |
+        intent_result.intent == "complaint"
+    output: is_sensitive_intent
+    branch:
+      true: transfer_to_sale       # Complaint → luôn chuyển Sale
+      false: read_templates
+
+  - id: read_templates
+    name: "Read Reply Templates"
+    sub_workflow: sub_reply_template
+    input:
+      intent: ${intent_result.intent}
+      channel: ${message_data.channel}
+      message_text: ${message_data.message.text}
+      config: ${config}
+    output: template_result
+    on_error:
+      action: continue
+      output:
+        found: false
+        error: "SHEET_READ_ERROR"
+
+  - id: check_template_found
+    name: "Check if template matched"
+    tool: logic.check
+    input:
+      condition: |
+        template_result.found == true
+    output: template_found
+    branch:
+      true: customize_reply
+      false: transfer_to_sale
+
+  - id: customize_reply
+    name: "Customize Reply with Variables"
+    tool: template.render
+    input:
+      template: ${template_result.template.reply_template}
+      variables:
+        customer_name: ${message_data.customer.name}
+        product_name: ${message_data.product.name}
+        SKU: ${message_data.product.SKU}
+        size: ${message_data.product.size}
+        price: ${message_data.product.price}
+        stock: ${message_data.product.stock}
+    output: reply_text
+    on_error:
+      action: continue
+      output: ${template_result.template.reply_template}
+    next: check_auto_reply_enabled
+
+  - id: check_auto_reply_enabled
+    name: "Check auto_reply flag"
+    tool: logic.check
+    input:
+      condition: |
+        template_result.template.auto_reply == "YES"
+    output: can_auto_reply
+    branch:
+      true: send_via_pancake
+      false: transfer_to_sale
+
+  - id: send_via_pancake
+    name: "Send Reply via Pancake API"
+    tool: http.request
+    input:
+      method: POST
+      url: "${config.api.pancake.base_url}/api/send_message"
+      headers:
+        Authorization: "Bearer ${config.api.pancake.api_key}"
+        Content-Type: application/json
+      body:
+        conversation_id: ${message_data.conversation_id}
+        text: ${reply_text}
+        channel: ${message_data.channel}
+      retry:
+        max_attempts: ${config.api.pancake.retry.max_attempts}
+        backoff: ${config.api.pancake.retry.backoff_seconds}
+    output: send_result
+    on_error:
+      action: continue
+      output:
+        success: false
+        error: "PANCAKE_SEND_ERROR"
+      next: transfer_to_sale  # Send fails → still try to alert Sale
+
+  - id: check_send_status
+    name: "Check send result"
+    tool: logic.check
+    input:
+      condition: |
+        send_result.success == true
+    output: send_success
+    branch:
+      true: write_log_success
+      false: write_log_error
+
+  - id: transfer_to_sale
+    name: "Transfer to Sale"
+    steps:
+      - id: send_sale_alert
+        name: "Send Zalo alert to Sale"
+        tool: http.request
+        input:
+          method: POST
+          url: "${config.api.zalo.base_url}/api/message"
+          headers:
+            access_token: "${config.api.zalo.access_token}"
+          body:
+            recipient: ${config.api.zalo.default_recipients[0].id}
+            message: >
+              ⚠️ CẦN XỬ LÝ TIN NHẮN
+              Khách: ${message_data.customer.name}
+              Kênh: ${message_data.channel}
+              Nội dung: ${message_data.message.text}
+              Intent: ${intent_result.intent}
+              ${if send_result: 'Lỗi gửi reply: ${send_result.error}' else 'Lý do: không tìm thấy mẫu / auto_reply=NO / có media'}
+              Link: ${message_data.conversation_id}
+        output: sale_alert_result
+      
+      - id: write_transfer_log
+        name: "Write transfer log"
+        tool: google_sheets.append
+        input:
+          sheet_id: ${config.api.google_sheets.sheet_id}
+          range: "Minimal Log!A:H"
+          values:
+            - ${message_data.message.timestamp}
+            - ${message_data.channel}
+            - ${message_data.conversation_id}
+            - ${message_data.message.text}
+            - ${intent_result.intent}
+            - ${template_result.template.intent if template_result.found else "N/A"}
+            - "transferred_to_sale"
+            - "ok"
+        output: log_result
+
+  - id: write_log_success
+    name: "Write success log"
+    tool: google_sheets.append
+    input:
+      sheet_id: ${config.api.google_sheets.sheet_id}
+      range: "Minimal Log!A:H"
+      values:
+        - ${message_data.message.timestamp}
+        - ${message_data.channel}
+        - ${message_data.conversation_id}
+        - ${message_data.message.text}
+        - ${intent_result.intent}
+        - ${template_result.template.intent}
+        - "auto_reply"
+        - "success"
+    output: log_result
+
+  - id: write_log_error
+    name: "Write error log"
+    tool: google_sheets.append
+    input:
+      sheet_id: ${config.api.google_sheets.sheet_id}
+      range: "System Error Log!A:E"
+      values:
+        - "auto_reply_main"
+        - ${send_result.error}
+        - ${message_data.message.timestamp}
+        - ${message_data.conversation_id}
+        - 3  # retry_attempts
+    output: error_log
+
+# === OUTPUT ===
+output:
+  schema:
+    type: object
+    properties:
+      status:
+        type: string
+        enum: [success, transferred_to_sale, error]
+      conversation_id: { type: string }
+      action: { type: string }
+      reply:
+        type: object
+        properties:
+          text: { type: string }
+          message_id: { type: string }
+          timestamp: { type: string }
+      sale_info:
+        type: object
+        nullable: true
+        properties:
+          reason: { type: string }
+          alert_to: { type: string }
+      log_id: { type: string }
+
+# === ERROR HANDLING ===
+error_handling:
+  global:
+    retry: false
+    log:
+      sheet: "System Error Log"
+      fields: [workflow, error, timestamp, conversation_id, retry_count]
+  per_step:
+    http_request:
+      retry: true
+      max_attempts: 3
+      backoff: [2, 5, 10]
+    google_sheets:
+      retry: true
+      max_attempts: 3
+      backoff: [1, 3, 5]

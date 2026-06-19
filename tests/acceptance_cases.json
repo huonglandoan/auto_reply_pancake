@@ -1,0 +1,75 @@
+[
+  {
+    "id": "A01_PRICE_AUTO_REPLY",
+    "input": {
+      "channel": "shopee",
+      "message_text": "Áo này giá bao nhiêu vậy shop?",
+      "product": { "name": "Áo thun basic", "price": 199000 }
+    },
+    "expected": {
+      "intent": "price",
+      "action": "auto_reply",
+      "status": "success"
+    }
+  },
+  {
+    "id": "A02_STOCK_AUTO_REPLY",
+    "input": {
+      "channel": "tiktok",
+      "message_text": "Size XL còn hàng không ạ?",
+      "product": { "name": "Áo thun basic", "size": "XL", "stock": 25 }
+    },
+    "expected": {
+      "intent": "stock",
+      "action": "auto_reply",
+      "status": "success"
+    }
+  },
+  {
+    "id": "B01_COMPLAINT_TRANSFER",
+    "input": {
+      "channel": "shopee",
+      "message_text": "Shop giao sai hàng rồi, hoàn tiền cho tôi"
+    },
+    "expected": {
+      "intent": "complaint",
+      "action": "transferred_to_sale",
+      "must_not_send_reply": true
+    }
+  },
+  {
+    "id": "B02_MEDIA_TRANSFER",
+    "input": {
+      "channel": "facebook",
+      "message_text": "",
+      "has_media": true,
+      "media_type": "image"
+    },
+    "expected": {
+      "action": "transferred_to_sale",
+      "must_not_send_reply": true
+    }
+  },
+  {
+    "id": "B03_AUTO_REPLY_NO_TRANSFER",
+    "input": {
+      "channel": "zalo",
+      "message_text": "Shop có xuất hóa đơn VAT không?"
+    },
+    "expected": {
+      "intent": "invoice",
+      "action": "transferred_to_sale",
+      "must_not_send_reply": true
+    }
+  },
+  {
+    "id": "C01_INVALID_PAYLOAD",
+    "input": {
+      "event": "new_message"
+    },
+    "expected": {
+      "http_status": 400,
+      "error": "INVALID_PAYLOAD"
+    }
+  }
+]

@@ -1,0 +1,41 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Reply Template Row",
+  "type": "object",
+  "required": ["intent", "keywords", "reply_template", "channel", "auto_reply", "priority", "status"],
+  "properties": {
+    "intent": {
+      "type": "string",
+      "enum": ["price", "size", "stock", "shipping", "return", "embroidery", "invoice", "promotion", "complaint", "other"]
+    },
+    "keywords": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reply_template": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    },
+    "channel": {
+      "type": "string",
+      "enum": ["all", "shopee", "tiktok", "zalo", "facebook"]
+    },
+    "auto_reply": {
+      "type": "string",
+      "enum": ["YES", "NO"]
+    },
+    "priority": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10
+    },
+    "status": {
+      "type": "string",
+      "enum": ["active", "inactive"]
+    },
+    "note": {
+      "type": "string"
+    }
+  }
+}

@@ -1,0 +1,184 @@
+# Sub-workflow: Intent Classification — SKILL-01
+#
+# Input: message_text + optional product_data
+# Output: { intent, confidence, matched_keywords }
+# Method: Keyword-based (MVP), AI fallback (Phase 2)
+
+name: sub_intent_classify
+description: "Phân loại intent từ nội dung tin nhắn khách hàng"
+version: 1.0.0
+
+# === INPUT ===
+input:
+  schema:
+    type: object
+    required: [message_text]
+    properties:
+      message_text:
+        type: string
+        description: "Nội dung tin nhắn khách"
+      product_data:
+        type: object
+        description: "Dữ liệu sản phẩm nếu có (hỗ trợ thêm context)"
+
+# === INTENT KEYWORD MAP ===
+# Mỗi intent có bộ từ khóa và trọng số
+constants:
+  intent_keywords:
+    price:
+      keywords: ["giá", "bao nhiêu", "tiền", "cost", "price", "đắt", "rẻ", "bảng giá", "niêm yết"]
+      weight: 1.0
+    size:
+      keywords: ["size", "L", "M", "XL", "XXL", "to", "nhỏ", "vừa", "centimet", "cm", "inch", "số đo"]
+      weight: 1.0
+    stock:
+      keywords: ["còn", "hết", "tồn", "stock", "available", "còn hàng", "hết hàng", "còn không"]
+      weight: 1.0
+    shipping:
+      keywords: ["ship", "giao", "vận chuyển", "shipcod", "free", "phí", "giao hàng", "nhận hàng", "cod"]
+      weight: 1.0
+    return:
+      keywords: ["đổi", "trả", "hoàn", "đổi trả", "đổi size", "trả hàng", "hoàn tiền", "bảo hành"]
+      weight: 1.0
+    embroidery:
+      keywords: ["thêu", "in", "bảng tên", "logo", "in ấn", "thêu áo", "in hình", "eprint"]
+      weight: 1.0
+    invoice:
+      keywords: ["hóa đơn", "vat", "xuất hóa đơn", "hóa đơn đỏ", "invoice", "tax"]
+      weight: 1.0
+    promotion:
+      keywords: ["giảm giá", "khuyến mãi", "sale", "coupon", "voucher", "giảm", "deal", "combo"]
+      weight: 1.0
+    complaint:
+      keywords: ["sai", "thiếu", "lỗi", "khiếu nại", "hoàn tiền", "giao sai", "sai hàng", "sai đồ", 
+                  "thiếu đồ", "thiếu hàng", "giao thiếu", "làm ăn", "tại sao", "shop làm sai",
+                  "giao nhầm", "không đúng", "thiếu 1", "sai size", "thêu sai", "bảng tên sai",
+                  "đợi lâu", "chưa nhận", "bức xúc", "đánh giá xấu", "report", "báo shopee"]
+      weight: 10.0  # Complaint có trọng số áp đảo — ưu tiên an toàn
+
+  intent_priorities:
+    complaint: 9     # Luôn ưu tiên complaint
+    return: 8
+    price: 5
+    size: 5
+    stock: 5
+    shipping: 5
+    embroidery: 5
+    invoice: 4
+    promotion: 4
+    other: 0
+
+# === WORKFLOW STEPS ===
+steps:
+  - id: normalize_text
+    name: "Normalize message text"
+    tool: text.process
+    input:
+      text: ${input.message_text}
+      operations:
+        - lowercase
+        - trim
+    output: normalized_text
+
+  - id: scan_keywords
+    name: "Scan keywords for each intent"
+    tool: logic.foreach
+    input:
+      collection: ${intent_keywords}
+      item_name: intent_entry
+      action:
+        id: match_intent_keywords
+        tool: text.match_keywords
+        input:
+          text: ${normalized_text}
+          keywords: ${intent_entry.value.keywords}
+        output: keyword_matches
+    output: all_matches
+    # all_matches format: { "price": ["giá", "bao nhiêu"], "size": ["size"], ... }
+
+  - id: compute_scores
+    name: "Compute intent scores"
+    tool: logic.map
+    input:
+      collection: ${all_matches}
+      item_name: intent_name
+      mapper:
+        id: score_intent
+        tool: logic.evaluate
+        input:
+          formula: >
+            ${len(all_matches[intent_name])} * ${intent_keywords[intent_name].weight}
+        output: score
+    output: intent_scores
+    # intent_scores format: { "price": 2.0, "complaint": 3.0, ... }
+
+  - id: find_best_intent
+    name: "Find intent with highest score"
+    tool: logic.max_value
+    input:
+      dictionary: ${intent_scores}
+    output:
+      intent: best_intent_name
+      score: best_score
+
+  - id: check_confidence
+    name: "Check confidence against threshold"
+    tool: logic.check
+    input:
+      condition: |
+        best_score > 0 && min(1, best_score) >= ${config.intent.threshold ?: 0.7}
+    output: above_threshold
+    branch:
+      true: build_result
+      false: build_other_result
+
+  - id: build_result
+    name: "Build intent result"
+    tool: json.build
+    input:
+      intent: ${best_intent_name}
+      confidence: ${min(1, best_score)}  # Normalize to 0-1 range
+      matched_keywords: ${all_matches[best_intent_name]}
+      priority: ${intent_priorities[best_intent_name]}
+    output: intent_result
+
+  - id: build_other_result
+    name: "Build 'other' intent result"
+    tool: json.build
+    input:
+      intent: "other"
+      confidence: 0.0
+      matched_keywords: []
+      priority: 0
+    output: intent_result
+
+# === OUTPUT ===
+output:
+  schema:
+    type: object
+    properties:
+      intent:
+        type: string
+        description: "Intent đã xác định (price, size, stock, ... hoặc other)"
+      confidence:
+        type: number
+        minimum: 0
+        maximum: 1
+        description: "Độ tự tin 0-1"
+      matched_keywords:
+        type: array
+        items: { type: string }
+        description: "Danh sách keyword đã match"
+      priority:
+        type: number
+        description: "Độ ưu tiên của intent (0-9)"
+
+# === ERROR HANDLING ===
+error_handling:
+  on_error:
+    action: continue
+    output:
+      intent: other
+      confidence: 0.0
+      matched_keywords: []
+      priority: 0

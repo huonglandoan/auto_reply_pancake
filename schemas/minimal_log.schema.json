@@ -1,0 +1,22 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Minimal Log Row",
+  "type": "object",
+  "required": ["timestamp", "channel", "conversation_id", "customer_message", "intent", "template_used", "action", "status"],
+  "properties": {
+    "timestamp": { "type": "string" },
+    "channel": { "type": "string" },
+    "conversation_id": { "type": "string" },
+    "customer_message": { "type": "string" },
+    "intent": { "type": "string" },
+    "template_used": { "type": "string" },
+    "action": {
+      "type": "string",
+      "enum": ["auto_reply", "transferred_to_sale", "error"]
+    },
+    "status": {
+      "type": "string",
+      "enum": ["success", "ok", "error"]
+    }
+  }
+}

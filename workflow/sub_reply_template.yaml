@@ -1,0 +1,224 @@
+# Sub-workflow: Reply Template Matching — SKILL-01
+#
+# Input: intent, channel, message_text, config
+# Output: { found, template, score, error }
+# Process: Read Sheet → filter by intent+channel → score → best
+
+name: sub_reply_template
+description: "Đọc Google Sheet mẫu trả lời và chọn mẫu phù hợp nhất"
+version: 1.0.0
+
+# === INPUT ===
+input:
+  schema:
+    type: object
+    required: [intent, channel, message_text]
+    properties:
+      intent:
+        type: string
+        description: "Intent từ bước classify"
+      channel:
+        type: string
+        enum: [shopee, tiktok, zalo, facebook, all]
+      message_text:
+        type: string
+        description: "Nội dung tin nhắn khách để tính điểm keyword của template"
+      config:
+        type: object
+        description: "Global config (có google_sheets config)"
+
+# === CONSTANTS ===
+constants:
+  template_fields:
+    - intent
+    - keywords
+    - reply_template
+    - channel
+    - auto_reply
+    - priority
+    - status
+    - note
+
+# === WORKFLOW STEPS ===
+steps:
+  - id: check_cache
+    name: "Check template cache"
+    tool: cache.get
+    input:
+      key: "reply_templates"
+    output: cached_templates
+    branch:
+      exists: use_cached
+      missing: fetch_from_sheet
+
+  - id: fetch_from_sheet
+    name: "Fetch templates from Google Sheet"
+    tool: google_sheets.read
+    input:
+      sheet_id: ${input.config.api.google_sheets.sheet_id}
+      range: "Reply Templates!A:H"
+      header_row: 1
+    output: sheet_data
+    on_error:
+      action: continue
+      output:
+        rows: []
+        error: "SHEET_READ_ERROR"
+    next: cache_data
+
+  - id: cache_data
+    name: "Cache sheet data"
+    tool: cache.set
+    input:
+      key: "reply_templates"
+      value: ${sheet_data}
+      ttl_seconds: ${input.config.api.google_sheets.sheets.reply_templates.cache_minutes * 60}
+    output: cache_result
+    next: parse_templates
+
+  - id: use_cached
+    name: "Use cached templates"
+    tool: logic.passthrough
+    input:
+      data: ${cached_templates}
+    output: sheet_data
+    next: parse_templates
+
+  - id: parse_templates
+    name: "Parse templates from sheet data"
+    tool: logic.map
+    input:
+      collection: ${sheet_data.rows}
+      item_name: row
+      mapper:
+        tool: json.parse_row
+        input:
+          row: ${row}
+          fields: ${template_fields}
+    output: templates_array
+
+  - id: filter_active
+    name: "Filter active templates"
+    tool: logic.filter
+    input:
+      collection: ${templates_array}
+      condition: |
+        item.status == "active" && item.channel in [input.channel, "all"]
+    output: active_templates
+
+  - id: filter_by_intent
+    name: "Filter by intent"
+    tool: logic.filter
+    input:
+      collection: ${active_templates}
+      condition: |
+        item.intent == input.intent
+    output: matched_templates
+
+  - id: check_matched
+    name: "Check if any templates matched"
+    tool: logic.check
+    input:
+      condition: |
+        len(matched_templates) > 0
+    output: has_matches
+    branch:
+      true: score_templates
+      false: return_not_found
+
+  - id: score_templates
+    name: "Score and select best template"
+    steps:
+      - id: compute_scores
+        name: "Compute scores for matched templates"
+        tool: logic.map
+        input:
+          collection: ${matched_templates}
+          item_name: tpl
+          mapper:
+            tool: logic.evaluate
+            input:
+              # Score = keyword match ratio × priority; priority vẫn quyết định khi cùng intent.
+              formula: >
+                ${calculate_keyword_score(tpl.keywords, input.message_text)} * ${tpl.priority}
+            output: score
+        output: scored_templates
+
+      - id: find_best
+        name: "Find best template (highest score)"
+        tool: logic.max_by
+        input:
+          collection: ${scored_templates}
+          key: "score"
+        output: best_template
+
+    output: best_template
+
+  - id: build_success_result
+    name: "Build success result"
+    tool: json.build
+    input:
+      found: true
+      template: ${best_template}
+      score: ${best_template.score}
+    output: template_result
+    next: return
+
+  - id: return_not_found
+    name: "Build 'not found' result"
+    tool: json.build
+    input:
+      found: false
+      template: null
+      score: 0
+      error: "NO_MATCHING_TEMPLATE"
+    output: template_result
+
+# === OUTPUT ===
+output:
+  schema:
+    type: object
+    properties:
+      found:
+        type: boolean
+        description: "Có tìm thấy template phù hợp không"
+      template:
+        type: object
+        nullable: true
+        properties:
+          intent: { type: string }
+          keywords: { type: string }
+          reply_template: { type: string }
+          channel: { type: string }
+          auto_reply: { type: string }
+          priority: { type: number }
+          status: { type: string }
+          note: { type: string }
+          score: { type: number }
+      score:
+        type: number
+        description: "Điểm của template được chọn"
+      error:
+        type: string
+        nullable: true
+
+# === HELPER FUNCTIONS ===
+helpers:
+  calculate_keyword_score:
+    description: "Tính điểm keyword match giữa template keywords và message text"
+    params: [template_keywords, message_text]
+    logic: |
+      keywords_list = template_keywords.split(",").map(k => k.trim().toLowerCase())
+      message_lower = message_text.toLowerCase()
+      matched = keywords_list.filter(k => message_lower.contains(k))
+      return matched.length / keywords_list.length * 10  # Normalize to 0-10
+
+# === ERROR HANDLING ===
+error_handling:
+  on_error:
+    action: continue
+    output:
+      found: false
+      template: null
+      score: 0
+      error: "TEMPLATE_SUBWORKFLOW_ERROR"

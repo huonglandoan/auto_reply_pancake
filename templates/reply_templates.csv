@@ -1,0 +1,8 @@
+intent,keywords,reply_template,channel,auto_reply,priority,status,note
+price,"giá,bao nhiêu,tiền,price","Dạ {product_name} hiện có giá {price}đ ạ. Anh/chị cho em xin địa chỉ để tư vấn phí ship nhé.",all,YES,8,active,"Hỏi giá chung"
+size,"size,M,L,XL,XXL,số đo","Dạ mẫu {product_name} hiện có size {size}. Anh/chị cho em xin chiều cao/cân nặng để tư vấn size chuẩn hơn ạ.",all,YES,7,active,"Tư vấn size"
+stock,"còn,còn hàng,hết hàng,tồn","Dạ {product_name} size {size} hiện còn {stock} sản phẩm ạ.",all,YES,8,active,"Hỏi tồn kho"
+shipping,"ship,giao hàng,vận chuyển,cod","Dạ shop có hỗ trợ giao hàng toàn quốc. Anh/chị gửi địa chỉ, shop kiểm tra thời gian và phí ship giúp mình ạ.",all,YES,6,active,"Hỏi giao hàng"
+return,"đổi trả,đổi size,trả hàng","Dạ chính sách đổi trả cần kiểm tra theo tình trạng đơn. Em chuyển Sale hỗ trợ anh/chị kỹ hơn ạ.",all,NO,9,active,"Không auto cam kết đổi trả"
+invoice,"hóa đơn,VAT,xuất hóa đơn","Dạ phần hóa đơn/VAT em chuyển Sale kiểm tra và phản hồi chính xác cho anh/chị ạ.",all,NO,8,active,"Không auto xuất hóa đơn"
+complaint,"sai hàng,thiếu hàng,giao nhầm,khiếu nại,hoàn tiền","Cần Sale xử lý",all,NO,10,active,"Không gửi khách"

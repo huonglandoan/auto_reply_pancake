@@ -1,0 +1,22 @@
+{
+  "event": "new_message",
+  "conversation_id": "conv_abc12345",
+  "channel": "shopee",
+  "customer": {
+    "id": "cust_001",
+    "name": "Nguyễn Thị Lan",
+    "phone": "0905123456"
+  },
+  "message": {
+    "text": "Chị ơi, cho em hỏi áo thun cotton basic size XL còn không ạ? Giá bao nhiêu vậy chị?",
+    "timestamp": "2026-06-17T05:30:00Z",
+    "message_id": "msg_20260617_001"
+  },
+  "product": {
+    "name": "Áo thun cotton basic",
+    "SKU": "ATCB-001",
+    "price": 199000,
+    "size": "XL",
+    "stock": 25
+  }
+}
